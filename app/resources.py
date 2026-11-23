@@ -8,6 +8,18 @@ class Resources:
         'pub/static/_cache/merged/.*',
     ]
 
+    # Module 'source' partials are compiled into theme styles via _module.less.
+    # Remove all of the module's preprocessed copies: files changed outside the
+    # editor (git checkout, other tools) would stay stale otherwise.
+    css_module_source_resources = [
+        'var/view_preprocessed/pub/static/{area}/.*/{locale}/css/styles.css',
+        'var/view_preprocessed/pub/static/{area}/.*/{locale}/css/styles-[ml].css',
+        'var/view_preprocessed/pub/static/{area}/.*/{code}/css/.*',
+        'pub/static/{area}/.*/{locale}/css/styles.css',
+        'pub/static/{area}/.*/{locale}/css/styles-[ml].css',
+        'pub/static/_cache/merged/.*',
+    ]
+
     css_theme_resources = [
         'var/view_preprocessed/pub/static/{area}/.*/{locale}/css/styles.*css',
         'var/view_preprocessed/pub/static/{area}/.*/{locale}/css/print.*css',
@@ -65,6 +77,9 @@ class Resources:
 
         commands = []
         for path in patterns:
+            if path.endswith('/.*') and '.*' not in path[:-3]:
+                # Whole folder: don't scan the project with 'find .'
+                path = path[:-3]
             if '.*' not in path:
                 path = path.lstrip('./')
                 cmd = 'rm -rf "{}"'
@@ -100,8 +115,13 @@ class Resources:
 
                 if 'css_module' in allowed_resources:
                     resources.append(self.css_module_resources)
-            else:
-                if 'css_theme' in allowed_resources:
+            elif 'css_theme' in allowed_resources:
+                if (filepath is not None and
+                        placeholders['type'] == 'theme' and
+                        self.app.package.type == 'module' and
+                        '/web/css/source/' in filepath):
+                    resources.append(self.css_module_source_resources)
+                else:
                     resources.append(self.css_theme_resources)
 
         if ('js' in allowed_resources and
@@ -187,7 +207,7 @@ class Resources:
                             'type': 'theme',
                         })
             elif 'requirejs-config.js' in filepath:
-                if self.app.package.type is 'module':
+                if self.app.package.type == 'module':
                     match = re.search(
                         r'view/(\w+)/requirejs-config.js',
                         filepath
