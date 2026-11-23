@@ -1,3 +1,4 @@
+import os
 import re
 import subprocess
 
@@ -25,6 +26,11 @@ class Cache:
     def clean(self, type=None):
         if type is None:
             type = self.get_types_to_clean()
+            entries = self.get_entries_to_remove()
+            if entries and self.is_file_backend():
+                self.remove_entries(entries)
+            elif entries:
+                type.add('config')
             if len(type) == 0:
                 return
 
@@ -40,7 +46,7 @@ class Cache:
 
     def get_types_to_clean(self):
         rules = {
-            r'/etc/.*\.(xml|xsd)': ['config', 'compiled_config'],
+            r'^(?!.*/ui_component/).*/etc/.*\.(xml|xsd)': ['config', 'compiled_config'],
             r'/Block/.*\.php': ['block_html'],
             r'/Controller/.*\.php': ['full_page'],
             r'/Plugin/.*\.php': ['block_html'],
@@ -48,8 +54,6 @@ class Cache:
             r'/templates/.*\.phtml': ['block_html'],
             r'/layout/.*\.xml': ['layout', 'block_html'],
             r'/page_layout/.*\.xml': ['layout', 'block_html'],
-            r'/pagebuilder/.*\.xml': ['config'],
-            r'/ui_component/.*\.xml': ['config'],
             r'/i18n/.*\.csv': ['translate', 'block_html'],
             r'/menu\.xml': ['block_html'],
             r'\.(php|xml|json)': ['full_page'],
@@ -69,6 +73,35 @@ class Cache:
             types.add('full_page')
 
         return types
+
+    def get_entries_to_remove(self):
+        # Cleaning the whole 'config' type also drops DI config, which takes
+        # 15+ seconds to rebuild. Remove only the entries the file affects.
+        rules = {
+            # Page Builder stage caches form defaults per type: CONTENT_TYPE_<name>
+            r'/ui_component/.*\.xml': ['UI_COMPONENT_CONFIGURATION_*', 'CONTENT_TYPE_*'],
+            r'/pagebuilder/.*\.xml': ['PAGEBUILDER_CONFIG', 'CONTENT_TYPE_*'],
+        }
+
+        entries = []
+        for pattern in rules:
+            if re.findall(pattern, self.app.filepath):
+                entries.extend(e for e in rules[pattern] if e not in entries)
+
+        return entries
+
+    def is_file_backend(self):
+        env = os.path.join(self.app.workdir, 'app', 'etc', 'env.php')
+        try:
+            with open(env) as f:
+                # Custom cache backends are set as a class name: 'backend' => '...Redis'
+                return not re.search(r"'backend'\s*=>\s*'", f.read())
+        except OSError:
+            return False
+
+    def remove_entries(self, entries):
+        paths = ' '.join('var/cache/mage--*/mage---*_' + e for e in entries)
+        return self.run("sh -c 'rm -f {}'".format(paths))
 
     def type(self):
         return [
