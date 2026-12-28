@@ -4,6 +4,11 @@ import subprocess
 
 
 class Cache:
+    # Tags that cache types put on their entries, where they differ from the type code
+    tags = {
+        'layout': 'LAYOUT_GENERAL_CACHE_TAG',
+    }
+
     def __init__(self, app):
         self.app = app
 
@@ -42,7 +47,26 @@ class Cache:
 
         result = self.run(cmd)
         self.run('rm -rf var/page_cache')
+        self.remove_leftovers(type)
         return result
+
+    def remove_leftovers(self, type):
+        # Magento 2.4.9 loses entries from its tag index (var/cache/symfony/tags)
+        # on parallel requests and cache:clean skips them. The tags are also
+        # written in the entries: s:6:"CONFIG";
+        if type == 'All':
+            return self.run('rm -rf var/cache')
+
+        types = type if isinstance(type, (set, list)) else [type]
+        # full_page is stored in var/page_cache
+        tags = [self.tags.get(t, t.upper()) for t in sorted(types) if t != 'full_page']
+
+        if tags:
+            self.remove_files('s:[0-9]+:.({}).;'.format('|'.join(tags)))
+
+    def remove_files(self, regex):
+        # No quotes in the regex. sh -c keeps the pipe inside of the docker container
+        return self.run("sh -c 'grep -rlaE \"{}\" var/cache | xargs rm -f'".format(regex))
 
     def get_types_to_clean(self):
         rules = {
@@ -100,8 +124,13 @@ class Cache:
             return False
 
     def remove_entries(self, entries):
+        # Up to Magento 2.4.8 the entry id is in the file name
         paths = ' '.join('var/cache/mage--*/mage---*_' + e for e in entries)
-        return self.run("sh -c 'rm -f {}'".format(paths))
+        self.run("sh -c 'rm -f {}'".format(paths))
+
+        # Since 2.4.9 the names are hashes, the id is a line of its own in the file
+        ids = '|'.join(e.replace('*', '.*') for e in entries)
+        return self.remove_files('^({})$'.format(ids))
 
     def type(self):
         return [
